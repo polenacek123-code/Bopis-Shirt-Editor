@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Bopimo Editor – UV Paint PRO</title>
+<title>Bopimo Editor – UV Paint PRO (Fixed UX)</title>
 <style>
 body { margin:0; overflow:hidden; background:#111; color:#fff; font-family:sans-serif; }
 #ui { position:absolute; top:10px; left:10px; background:#222; padding:10px; border-radius:10px; }
@@ -23,8 +23,9 @@ canvas#paint { position:absolute; right:10px; bottom:10px; border:2px solid #555
   🎨 Color <input type="color" id="color" value="#ff0000"><br>
   🖌️ Size <input type="range" id="size" min="1" max="20" value="4"><br>
   🧽 Eraser <input type="checkbox" id="eraser"><br>
-  <button onclick="setPart('Body')">Shirt (Body)</button>
-  <button onclick="togglePart()">Hide/Show</button><br>
+  <button onclick="setPart('Body')">Shirt</button>
+  <button onclick="togglePart('Arms')">Toggle Arms</button>
+  <button onclick="togglePart('Legs')">Toggle Legs</button><br>
   <button onclick="downloadTexture()">Download Texture</button>
 </div>
 
@@ -41,33 +42,38 @@ const renderer = new THREE.WebGLRenderer({ antialias:true });
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
-const controls = new OrbitControls(camera, renderer.domElement);
-camera.position.set(0,1.5,4);
-
+// 💡 FIX DARKNESS
+scene.add(new THREE.AmbientLight(0xffffff, 0.7));
 const light = new THREE.DirectionalLight(0xffffff, 1);
 light.position.set(5,5,5);
 scene.add(light);
 
-let model, selectedPart = 'Body';
+// 🎮 CONTROLS (RIGHT CLICK ROTATE)
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.mouseButtons = {
+  LEFT: null,
+  MIDDLE: THREE.MOUSE.DOLLY,
+  RIGHT: THREE.MOUSE.ROTATE
+};
+
+camera.position.set(0,1.5,4);
+
+let model;
 
 // CANVAS
 const canvas = document.getElementById('paint');
 const ctx = canvas.getContext('2d');
 
-// TEMPLATE
 const templateImg = new Image();
 templateImg.src = './template.png';
 templateImg.onload = ()=> ctx.drawImage(templateImg,0,0,256,256);
-
-// UV LIMITS (shirt area example – can tweak)
-function isInsideShirt(x,y){
-  return (y > 80 && y < 180); // simple mask (can improve later)
-}
 
 const texture = new THREE.CanvasTexture(canvas);
 texture.magFilter = THREE.NearestFilter;
 texture.minFilter = THREE.NearestFilter;
 
+// LOAD MODEL
 new GLTFLoader().load('./bopi.glb', (gltf)=>{
   model = gltf.scene;
 
@@ -75,29 +81,36 @@ new GLTFLoader().load('./bopi.glb', (gltf)=>{
     if(o.isMesh){
       o.material.map = texture;
       o.material.needsUpdate = true;
-      o.userData.part = 'Body';
+
+      // BETTER PART DETECTION
+      if(o.position.y > 1.2) o.userData.part = 'Head';
+      else if(o.position.y > 0.3) o.userData.part = 'Body';
+      else if(o.position.y > -0.5) o.userData.part = 'Legs';
+      else o.userData.part = 'Other';
     }
   });
 
   scene.add(model);
 });
 
-window.setPart = (p)=> selectedPart = p;
-
-window.togglePart = ()=>{
+// TOGGLE PARTS
+window.togglePart = (part)=>{
   if(!model) return;
   model.traverse(o=>{
-    if(o.isMesh && o.userData.part === selectedPart){
+    if(o.isMesh && o.userData.part === part){
       o.visible = !o.visible;
     }
   });
 }
 
+// PAINT ONLY BODY
 const raycaster = new THREE.Raycaster();
 const mouse = new THREE.Vector2();
 let drawing = false;
 
-renderer.domElement.addEventListener('mousedown', ()=> drawing = true);
+renderer.domElement.addEventListener('mousedown', (e)=>{
+  if(e.button === 0) drawing = true; // LEFT CLICK = paint
+});
 renderer.domElement.addEventListener('mouseup', ()=> drawing = false);
 
 renderer.domElement.addEventListener('mousemove', (e)=>{
@@ -113,14 +126,12 @@ renderer.domElement.addEventListener('mousemove', (e)=>{
     const hit = hits[0];
     const obj = hit.object;
 
-    if(obj.userData.part !== selectedPart) return;
+    if(obj.userData.part !== 'Body') return; // 🚫 ONLY SHIRT
     if(!hit.uv) return;
 
     const uv = hit.uv;
     const x = Math.floor(uv.x * canvas.width);
     const y = Math.floor((1 - uv.y) * canvas.height);
-
-    if(!isInsideShirt(x,y)) return; // 🎯 LIMIT AREA
 
     const size = +document.getElementById('size').value;
     const color = document.getElementById('color').value;
@@ -137,6 +148,7 @@ renderer.domElement.addEventListener('mousemove', (e)=>{
   }
 });
 
+// DOWNLOAD
 window.downloadTexture = ()=>{
   const link = document.createElement('a');
   link.download = 'shirt_texture.png';
