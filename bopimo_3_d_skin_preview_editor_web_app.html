@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bopimo Editor – UV Paint PRO</title>
+<style>
+body { margin:0; overflow:hidden; background:#111; color:#fff; font-family:sans-serif; }
+#ui { position:absolute; top:10px; left:10px; background:#222; padding:10px; border-radius:10px; }
+canvas#paint { position:absolute; right:10px; bottom:10px; border:2px solid #555; image-rendering: pixelated; }
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="ui">
+  🎨 Color <input type="color" id="color" value="#ff0000"><br>
+  🖌️ Size <input type="range" id="size" min="1" max="20" value="4"><br>
+  🧽 Eraser <input type="checkbox" id="eraser"><br>
+  <button onclick="setPart('Body')">Shirt (Body)</button>
+  <button onclick="togglePart()">Hide/Show</button><br>
+  <button onclick="downloadTexture()">Download Texture</button>
+</div>
+
+<canvas id="paint" width="256" height="256"></canvas>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/loaders/GLTFLoader.js';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+camera.position.set(0,1.5,4);
+
+const light = new THREE.DirectionalLight(0xffffff, 1);
+light.position.set(5,5,5);
+scene.add(light);
+
+let model, selectedPart = 'Body';
+
+// CANVAS
+const canvas = document.getElementById('paint');
+const ctx = canvas.getContext('2d');
+
+// TEMPLATE
+const templateImg = new Image();
+templateImg.src = './template.png';
+templateImg.onload = ()=> ctx.drawImage(templateImg,0,0,256,256);
+
+// UV LIMITS (shirt area example – can tweak)
+function isInsideShirt(x,y){
+  return (y > 80 && y < 180); // simple mask (can improve later)
+}
+
+const texture = new THREE.CanvasTexture(canvas);
+texture.magFilter = THREE.NearestFilter;
+texture.minFilter = THREE.NearestFilter;
+
+new GLTFLoader().load('./bopi.glb', (gltf)=>{
+  model = gltf.scene;
+
+  model.traverse(o=>{
+    if(o.isMesh){
+      o.material.map = texture;
+      o.material.needsUpdate = true;
+      o.userData.part = 'Body';
+    }
+  });
+
+  scene.add(model);
+});
+
+window.setPart = (p)=> selectedPart = p;
+
+window.togglePart = ()=>{
+  if(!model) return;
+  model.traverse(o=>{
+    if(o.isMesh && o.userData.part === selectedPart){
+      o.visible = !o.visible;
+    }
+  });
+}
+
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+let drawing = false;
+
+renderer.domElement.addEventListener('mousedown', ()=> drawing = true);
+renderer.domElement.addEventListener('mouseup', ()=> drawing = false);
+
+renderer.domElement.addEventListener('mousemove', (e)=>{
+  if(!drawing || !model) return;
+
+  mouse.x = (e.clientX / innerWidth) * 2 - 1;
+  mouse.y = -(e.clientY / innerHeight) * 2 + 1;
+
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(model.children, true);
+
+  if(hits.length){
+    const hit = hits[0];
+    const obj = hit.object;
+
+    if(obj.userData.part !== selectedPart) return;
+    if(!hit.uv) return;
+
+    const uv = hit.uv;
+    const x = Math.floor(uv.x * canvas.width);
+    const y = Math.floor((1 - uv.y) * canvas.height);
+
+    if(!isInsideShirt(x,y)) return; // 🎯 LIMIT AREA
+
+    const size = +document.getElementById('size').value;
+    const color = document.getElementById('color').value;
+    const eraser = document.getElementById('eraser').checked;
+
+    if(eraser){
+      ctx.drawImage(templateImg, x-size/2, y-size/2, size, size, x-size/2, y-size/2, size, size);
+    } else {
+      ctx.fillStyle = color;
+      ctx.fillRect(x-size/2, y-size/2, size, size);
+    }
+
+    texture.needsUpdate = true;
+  }
+});
+
+window.downloadTexture = ()=>{
+  const link = document.createElement('a');
+  link.download = 'shirt_texture.png';
+  link.href = canvas.toDataURL();
+  link.click();
+}
+
+function animate(){
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+
+</body>
+</html>
